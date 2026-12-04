@@ -1,0 +1,55 @@
+{
+  "dsr": {
+    "B1 종합 + 하락장 조절 (본안)": {
+      "full": 0.9513929199362005,
+      "oos": 0.8095778897907471
+    },
+    "B2 종합, 조절 없음": {
+      "full": 0.9376832983559271,
+      "oos": 0.8207967535624646
+    },
+    "B3 Momentum만": {
+      "full": 0.922125957901647,
+      "oos": 0.8695907838285615
+    },
+    "B4 Low risk만": {
+      "full": 0.9915114562097836,
+      "oos": 0.9441582546147648
+    }
+  },
+  "latest_date": "2026-12-03",
+  "latest_picks": [
+    "APA",
+    "BDX",
+    "CB",
+    "CHD",
+    "CL",
+    "COP",
+    "CSX",
+    "CVX",
+    "DGX",
+    "ED",
+    "EG",
+    "EOG",
+    "HST",
+    "IEX",
+    "JNJ",
+    "KO",
+    "LIN",
+    "MDLZ",
+    "MO",
+    "MPC",
+    "MRK",
+    "OKE",
+    "OXY",
+    "PFE",
+    "PSX",
+    "TRGP",
+    "TRV",
+    "UNP",
+    "VLO",
+    "XOM"
+  ],
+  "n_tickers_with_data": 731,
+  "n_tickers_total": 1135
+}

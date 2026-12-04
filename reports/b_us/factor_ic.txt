@@ -1,0 +1,8 @@
+mom    2005-15 IC +0.015 t +0.78 | top-ew -0.013/yr  bot-ew -0.006/yr
+mom    2016-26 IC -0.009 t -0.48 | top-ew -0.007/yr  bot-ew +0.012/yr
+rmom   2005-15 IC +0.014 t +0.88 | top-ew -0.006/yr  bot-ew -0.032/yr
+rmom   2016-26 IC -0.003 t -0.17 | top-ew +0.008/yr  bot-ew -0.015/yr
+-beta  2005-15 IC +0.005 t +0.18 | top-ew -0.007/yr  bot-ew +0.002/yr
+-beta  2016-26 IC -0.027 t -1.04 | top-ew -0.043/yr  bot-ew +0.067/yr
+-ivol  2005-15 IC -0.004 t -0.21 | top-ew -0.013/yr  bot-ew +0.005/yr
+-ivol  2016-26 IC +0.002 t +0.11 | top-ew -0.009/yr  bot-ew +0.035/yr

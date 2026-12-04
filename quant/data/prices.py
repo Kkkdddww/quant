@@ -92,3 +92,43 @@ def splice_cash(px: pd.DataFrame, cash: str, start: str, cache_dir: str | Path) 
     scale = real.loc[first] / synth.loc[first]
     out[cash] = real.where(real.index >= first, synth * scale)
     return out
+
+
+def load_stock_panel(tickers: list[str], start: str, cache_dir: str | Path, refresh: bool = False,
+                     chunk: int = 80) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """다수 종목의 수정종가·거래량을 한 번에 받아 parquet 하나로 캐시. 반환 (close, volume)."""
+    import yfinance as yf
+
+    base = Path(cache_dir)
+    if not base.is_absolute():
+        base = ROOT / base
+    base.mkdir(parents=True, exist_ok=True)
+    cpath, vpath = base / "stocks_close.parquet", base / "stocks_volume.parquet"
+    if cpath.exists() and vpath.exists() and not refresh:
+        close, vol = pd.read_parquet(cpath), pd.read_parquet(vpath)
+        missing = [t for t in tickers if t not in close.columns]
+        if not missing:
+            return close[tickers], vol[tickers]
+        todo = missing
+    else:
+        close, vol, todo = pd.DataFrame(), pd.DataFrame(), list(tickers)
+    parts_c, parts_v = [close], [vol]
+    for i in range(0, len(todo), chunk):
+        batch = todo[i:i + chunk]
+        df = yf.download(batch, start=start, auto_adjust=True, progress=False, threads=True, group_by="column")
+        if df is None or df.empty:
+            continue
+        c = df["Close"] if isinstance(df.columns, pd.MultiIndex) else df[["Close"]].set_axis(batch, axis=1)
+        v = df["Volume"] if isinstance(df.columns, pd.MultiIndex) else df[["Volume"]].set_axis(batch, axis=1)
+        parts_c.append(c.reindex(columns=batch))
+        parts_v.append(v.reindex(columns=batch))
+        log.info("downloaded %d/%d", min(i + chunk, len(todo)), len(todo))
+    close = pd.concat([p for p in parts_c if not p.empty], axis=1)
+    vol = pd.concat([p for p in parts_v if not p.empty], axis=1)
+    close.index = pd.to_datetime(close.index).tz_localize(None)
+    vol.index = pd.to_datetime(vol.index).tz_localize(None)
+    close = close.loc[:, ~close.columns.duplicated()].sort_index()
+    vol = vol.loc[:, ~vol.columns.duplicated()].sort_index()
+    close.to_parquet(cpath)
+    vol.to_parquet(vpath)
+    return close.reindex(columns=tickers), vol.reindex(columns=tickers)
