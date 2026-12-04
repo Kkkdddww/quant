@@ -60,6 +60,7 @@ def trend_targets(
     cash: str,
     inverse: dict[str, str] | None = None,
     all_px: pd.DataFrame | None = None,
+    lever_2x: dict[str, str] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     """목표 비중(날짜 × 종목, 현금 포함)과 no-trade band 폭을 반환.
 
@@ -78,7 +79,10 @@ def trend_targets(
     inv_cols: list[str] = []
     if inverse:
         inv_cols = [v for v in inverse.values() if all_px is not None and v in all_px.columns]
-    out_cols = cols + inv_cols + [cash]
+    lev_cols: list[str] = []
+    if lever_2x:
+        lev_cols = [v for v in lever_2x.values() if all_px is not None and v in all_px.columns]
+    out_cols = cols + inv_cols + lev_cols + [cash]
     w = pd.DataFrame(0.0, index=px.index, columns=out_cols)
     band = pd.DataFrame(0.0, index=px.index, columns=out_cols)
 
@@ -93,8 +97,18 @@ def trend_targets(
             w[inv] = short
             band[inv] = band[under]
 
-    risky = cols + inv_cols
-    w[risky] = w[risky].clip(upper=sizing["max_weight"])
+    risky = cols + inv_cols + lev_cols
+    w[risky] = w[risky].clip(upper=sizing["max_weight"])   # 노출 기준 상한 (2배 치환 전)
+    if lever_2x:
+        # 2배 ETF가 상장돼 있으면 노출을 그대로 두고 자본은 절반만 쓴다
+        for under, lev in lever_2x.items():
+            if lev not in lev_cols or under not in cols:
+                continue
+            live = all_px[lev].notna() & (all_px[lev].notna().cumsum() >= 2)
+            w[lev] = (w[under] / 2.0).where(live, 0.0)
+            band[lev] = (band[under] / 2.0).where(live, 0.0)
+            w[under] = w[under].where(~live, 0.0)
+            band[under] = band[under].where(~live, 0.0)
     gross = w[risky].sum(axis=1)
     scale = (sizing["max_gross"] / gross).clip(upper=1.0).fillna(1.0)
     w[risky] = w[risky].mul(scale, axis=0)

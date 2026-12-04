@@ -15,10 +15,11 @@ from quant.backtest import metrics as M  # noqa: E402
 from quant.config import ROOT  # noqa: E402
 
 D = ROOT / "reports" / "a_trend"
-S1, S2, S3 = "#257de0", "#f47230", "#00b894"      # categorical slots 1-3 (validated all-pairs)
+S1, S2, S3, S4 = "#257de0", "#f47230", "#00b894", "#f2a600"   # categorical slots 1-4 (fixed order)
 TXT, TXT2, GRID = "#191919", "#666666", "#e6e6e6"
 MAIN = "A1 v2 long-only (본안)"
-SERIES = [(MAIN, "Trend A1", S1), ("BM2 60/40", "60/40", S2), ("BM1 SPY", "SPY", S3)]
+SERIES = [(MAIN, "Trend A1", S1), ("BM2 60/40", "60/40", S2), ("BM1 SPY", "SPY", S3),
+          ("A4 속도 제한", "Trend A4 (speed limit)", S4)]
 
 
 def _style(ax):
@@ -99,6 +100,18 @@ def main() -> None:
     oos = pd.read_csv(D / "summary_oos.csv", index_col=0)
     dsr = json.loads((D / "dsr.json").read_text())
     pos = pd.read_csv(D / "latest_positions.csv", index_col=0)
+    speed = pd.read_csv(D / "speed_limit.csv", index_col=0)
+    by = dsr.get("by_strategy", {})
+    speed_lines = "\n".join(
+        f"| {n} | {float(r.pre_cost_SR):.2f} | {float(r.post_cost_SR):.2f} | {float(r.turnover_yr):.1f} | "
+        f"{float(r.cost_SR):.2f} | {'유지' if str(r.keep) == 'True' else '제외'} |"
+        for n, r in speed.iterrows())
+    dsr_lines = "\n".join(f"| {k} | {v['full']:.2f} | {v['oos']:.2f} |" for k, v in by.items())
+    sens = [i for i in full.index if "비용" in i]
+    sens_tbl = table(pd.concat([full.loc[sens, ["CAGR", "Sharpe", "MDD"]],
+                                oos.loc[sens, ["Sharpe"]].rename(columns={"Sharpe": "OOS_Sharpe"})], axis=1),
+                     [("CAGR", "CAGR", "pct"), ("Sharpe", "Sharpe(전체)", "num"), ("OOS_Sharpe", "Sharpe(2016~)", "num"),
+                      ("MDD", "MDD", "pct")])
 
     cols_full = [("CAGR", "CAGR", "pct"), ("Vol", "변동성", "pct"), ("Sharpe", "Sharpe", "num"),
                  ("MDD", "MDD", "pct"), ("Worst_year", "최악의 해", "pct"), ("Turnover_yr", "연 회전율", "num")]
@@ -146,6 +159,21 @@ def main() -> None:
 - R1~R6: 강건성 확인용 파라미터 ±30% 변형. DSR 시도 횟수에 포함.
 - X: 정수 주식 단위로 실제 체결을 가정한 실행 가능성 점검. 바구니 자본 $5k/$15k/$40k. 전략 선택용이 아니라 DSR에서 제외.
 - BM: 벤치마크 (비용 동일 적용).
+
+## v2.1 실험
+
+### A4: 신호 속도 제한 (개발 기간 2005~2015만으로 선택, 기준: 연간 비용 ≤ 0.13 Sharpe)
+| 규칙 | 비용 전 SR | 비용 후 SR | 연 회전율 | 비용(SR 단위) | 판정 |
+|---|---|---|---|---|---|
+{speed_lines}
+
+### 실험별 DSR (모든 시도 {dsr['full']['n_trials']}회 반영)
+| 실험 | DSR 전체 | DSR 2016~ |
+|---|---|---|
+{dsr_lines}
+
+### 비용 민감도 (실제 수수료 수준별, A4는 2배 비용 기준으로 고른 규칙 그대로)
+{sens_tbl}
 
 ## 세후 근사 (A1, 자본 5천만 원, 연 250만 원 공제 후 22%)
 세전 CAGR {pct(dsr['after_tax']['CAGR_pre_tax'], 2)} → 세후 {pct(dsr['after_tax']['CAGR_after_tax'], 2)}

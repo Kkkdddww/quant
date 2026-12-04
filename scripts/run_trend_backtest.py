@@ -34,7 +34,7 @@ CRISES = {
 
 
 def run_trend(cfg: dict, px_all: pd.DataFrame, use_inverse: bool, use_buffer: bool = True,
-              capital: float | None = None):
+              capital: float | None = None, use_2x: bool = False):
     tickers, cls_of, budgets = trend_universe(cfg)
     tc = cfg["trend"]
     px = px_all[tickers]
@@ -42,12 +42,39 @@ def run_trend(cfg: dict, px_all: pd.DataFrame, use_inverse: bool, use_buffer: bo
     w, band, sdiag = trend_targets(
         px, fc, cls_of, budgets, tc["sizing"], tc["min_history"], tc["periods_per_year"],
         tc["cash"], inverse=tc["inverse"] if use_inverse else None, all_px=px_all,
+        lever_2x=tc["leveraged_2x"] if use_2x else None,
     )
     res = run_backtest(
         px_all, w, cfg["costs"]["etf_one_way"], tc["cash"],
         bands=band if use_buffer else None, max_gross=tc["sizing"]["max_gross"], capital=capital,
     )
     return res, fc, {**diag, **sdiag}
+
+
+def speed_limit_selection(cfg: dict, px_all: pd.DataFrame, rf: pd.Series, dev_end: str):
+    """각 규칙을 단독으로 돌려 개발 기간(~dev_end)의 연간 비용을 Sharpe 단위로 잰다."""
+    sig = cfg["trend"]["signals"]
+    rows, runs = {}, {}
+    singles = [(f"ewmac{f}_{f * sig['ewmac_ratio']}", {"trend.signals.ewmac_fast": [f], "trend.signals.breakout": []})
+               for f in sig["ewmac_fast"]]
+    singles += [(f"breakout{lb}", {"trend.signals.ewmac_fast": [], "trend.signals.breakout": [lb]})
+                for lb in sig["breakout"]]
+    for name, ov in singles:
+        res, _, _ = run_trend(override(cfg, **ov), px_all, use_inverse=False)
+        r = res.returns.loc[EVAL_START:dev_end]
+        c = res.costs.loc[EVAL_START:dev_end]
+        years = len(r) / 252
+        vol = float(r.std() * np.sqrt(252))
+        cost_sr = float(c.sum() / years / vol)
+        rows[name] = {"pre_cost_SR": M.sharpe(r + c, rf), "post_cost_SR": M.sharpe(r, rf),
+                      "turnover_yr": float(res.turnover.loc[EVAL_START:dev_end].sum() / years),
+                      "cost_SR": cost_sr, "keep": cost_sr <= cfg["trend"]["speed_limit_sr"]}
+        runs[name] = res
+    tbl = pd.DataFrame(rows).T
+    keep = [n for n in tbl.index if bool(tbl.loc[n, "keep"])]
+    ewmac = sorted(int(n[5:].split("_")[0]) for n in keep if n.startswith("ewmac"))
+    bo = sorted(int(n[8:]) for n in keep if n.startswith("breakout"))
+    return ewmac, bo, tbl, runs
 
 
 def scaled(lst, f):
@@ -63,7 +90,7 @@ def main() -> None:
     tc = cfg["trend"]
     tickers, _, _ = trend_universe(cfg)
     cash = tc["cash"]
-    all_t = tickers + list(tc["inverse"].values()) + [cash]
+    all_t = tickers + list(tc["inverse"].values()) + list(tc["leveraged_2x"].values()) + [cash]
     px_all = load_prices(all_t, cfg["data"]["start"], cfg["data"]["cache_dir"], refresh=args.refresh)
     px_all = splice_cash(px_all, cash, cfg["data"]["start"], cfg["data"]["cache_dir"])
     rf = px_all[cash].pct_change(fill_method=None).fillna(0.0)
@@ -77,6 +104,15 @@ def main() -> None:
     results["A1 v2 long-only (본안)"], fc_a1, diag_a1 = run_trend(cfg, px_all, use_inverse=False)
     results["A2 v2 + 인버스"], _, _ = run_trend(cfg, px_all, use_inverse=True)
     results["A3 v2 버퍼 없음"], _, _ = run_trend(cfg, px_all, use_inverse=False, use_buffer=False)
+
+    # ---- v2.1 실험: 속도 제한(A4, 개발 기간으로만 선택), 2배 ETF(A5), 둘 다(A6)
+    dev_end = str((pd.Timestamp(cfg["evaluation"]["oos_start"]) - pd.Timedelta(days=1)).date())
+    sel_ewmac, sel_bo, speed_tbl, single_runs = speed_limit_selection(cfg, px_all, rf, dev_end)
+    speed_tbl.to_csv(out_dir / "speed_limit.csv")
+    cfg_a4 = override(cfg, **{"trend.signals.ewmac_fast": sel_ewmac, "trend.signals.breakout": sel_bo})
+    results["A4 속도 제한"], _, _ = run_trend(cfg_a4, px_all, use_inverse=False)
+    results["A5 2배 ETF"], _, _ = run_trend(cfg, px_all, use_inverse=False, use_2x=True)
+    results["A6 속도 제한 + 2배 ETF"], _, _ = run_trend(cfg_a4, px_all, use_inverse=False, use_2x=True)
 
     px = px_all[tickers]
     score = sign_momentum_score(px, [21, 63, 126, 252])
@@ -102,6 +138,13 @@ def main() -> None:
     # ---- 실행 가능성: 정수 주식 단위, 바구니 자본(달러)별. 전략 선택이 아니므로 DSR 시도에서 제외
     for usd in CAPITALS_USD:
         results[f"X A1 정수주식 ${usd // 1000}k"], _, _ = run_trend(cfg, px_all, use_inverse=False, capital=float(usd))
+
+    # ---- 비용 민감도: 실제 수수료 수준별 (전략 선택 아님, DSR 제외)
+    for c in (0.00125, 0.0005):
+        ccfg = override(cfg, **{"costs.etf_one_way": c})
+        results[f"X A1 비용 {c * 100:.3f}%"], _, _ = run_trend(ccfg, px_all, use_inverse=False)
+        results[f"X A4 비용 {c * 100:.3f}%"], _, _ = run_trend(override(cfg_a4, **{"costs.etf_one_way": c}),
+                                                             px_all, use_inverse=False)
 
     # ---- 벤치마크
     bm1 = static_targets(px_all.index, {"SPY": 1.0, cash: 0.0})
@@ -130,12 +173,21 @@ def main() -> None:
     oos_df = pd.DataFrame(rows_oos).T
 
     trials = [k for k in results if not k.startswith(("BM", "X "))]
+    # 속도 제한 선택에 쓴 단일 규칙 실행도 시도 횟수에 포함 (보수적)
     trial_srs = [M.daily_sharpe(sl(results[k].returns), rf) for k in trials]
+    trial_srs += [M.daily_sharpe(sl(v.returns), rf) for v in single_runs.values()]
     dsr = M.deflated_sharpe(sl(results["A1 v2 long-only (본안)"].returns), trial_srs, rf)
     dsr_oos = M.deflated_sharpe(
         results["A1 v2 long-only (본안)"].returns.loc[oos:],
-        [M.daily_sharpe(results[k].returns.loc[oos:], rf) for k in trials], rf,
+        [M.daily_sharpe(results[k].returns.loc[oos:], rf) for k in trials]
+        + [M.daily_sharpe(v.returns.loc[oos:], rf) for v in single_runs.values()], rf,
     )
+    dsr_v21 = {k: {"full": M.deflated_sharpe(sl(results[k].returns), trial_srs, rf)["DSR"],
+                   "oos": M.deflated_sharpe(results[k].returns.loc[oos:],
+                                            [M.daily_sharpe(results[t].returns.loc[oos:], rf) for t in trials]
+                                            + [M.daily_sharpe(v.returns.loc[oos:], rf) for v in single_runs.values()],
+                                            rf)["DSR"]}
+               for k in ["A1 v2 long-only (본안)", "A4 속도 제한", "A5 2배 ETF", "A6 속도 제한 + 2배 ETF"]}
 
     tax = cfg["tax"]
     a1 = sl(results["A1 v2 long-only (본안)"].returns)
@@ -143,7 +195,8 @@ def main() -> None:
     after_tax = {"CAGR_pre_tax": M.cagr(a1), "CAGR_after_tax": M.cagr(a1_tax)}
 
     yearly = pd.DataFrame({k: M.yearly_returns(sl(results[k].returns))
-                           for k in ["A1 v2 long-only (본안)", "A2 v2 + 인버스", "A0 v1 방식", "BM1 SPY", "BM2 60/40"]})
+                           for k in ["A1 v2 long-only (본안)", "A4 속도 제한", "A5 2배 ETF", "A6 속도 제한 + 2배 ETF",
+                                     "A2 v2 + 인버스", "A0 v1 방식", "BM1 SPY", "BM2 60/40"]})
 
     # 현재 목표 비중 (최신일)
     a1_res = results["A1 v2 long-only (본안)"]
@@ -158,6 +211,8 @@ def main() -> None:
     navs = pd.DataFrame({k: (1 + sl(v.returns)).cumprod() for k, v in results.items()})
     navs.to_csv(out_dir / "nav.csv")
     (out_dir / "dsr.json").write_text(json.dumps({"full": dsr, "oos": dsr_oos, "after_tax": after_tax,
+                                                  "by_strategy": dsr_v21,
+                                                  "speed_limit_kept": {"ewmac": sel_ewmac, "breakout": sel_bo},
                                                   "fdm_last": float(diag_a1["fdm"].iloc[-1]),
                                                   "idm_last": float(diag_a1["idm"].iloc[-1])},
                                                  ensure_ascii=False, indent=2, default=str))

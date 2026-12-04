@@ -29,6 +29,21 @@ trend:                       # A. Multi-asset Trend
     IEF: TBX
     TLT: TBF
   min_history: 252           # 상장 후 이 거래일 수가 지나야 편입
+  leveraged_2x:              # v2.1 실험 A5: 2배 ETF를 절반 금액으로 보유 (자본 효율)
+    SPY: SSO
+    QQQ: QLD
+    IWM: UWM
+    EFA: EFO
+    EEM: EET
+    EWJ: EZJ
+    FXI: XPP
+    IEF: UST
+    TLT: UBT
+    GLD: UGL
+    SLV: AGQ
+    USO: UCO
+    FXY: YCL
+  speed_limit_sr: 0.13       # v2.1 실험 A4: 연간 비용(Sharpe 단위)이 이 값을 넘는 규칙 제외 (Carver)
 
   signals:
     ewmac_fast: [8, 16, 32, 64]
