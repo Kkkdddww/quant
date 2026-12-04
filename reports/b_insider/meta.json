@@ -1,0 +1,16 @@
+{
+  "n_trades": 3032991,
+  "n_purchases": 635626,
+  "type_share_of_purchases": {
+    "opportunistic": 0.622,
+    "unclassified": 0.305,
+    "routine": 0.073
+  },
+  "dsr_active": {
+    "I1 opportunistic 매수 (본안)": 0.3425994550176851,
+    "I2 모든 임원·이사 매수": 0.25469243513148,
+    "I3 cluster 매수 (2명 이상)": 0.19529240841255807
+  },
+  "latest_date": "2026-12-03",
+  "latest_I1": {}
+}
